@@ -2,6 +2,9 @@
 #include "config.h"
 #include "esp32-hal-ledc.h"
 
+bool isMotorRunning = false;
+unsigned long motorStart_ms = 0;
+
 /*
 * Initialize motor pwm using ledc library
 */
@@ -35,10 +38,10 @@ void motorCoast() {
 void motorListener() {
   if (!isMotorRunning) return;
 
-  if (millis() - motorStart_ms >= motorRunTime_ms) {
+  if (millis() - motorStart_ms >= MOTOR_RUNTIME_MS) {
     // stop the motor (coast)
-    ledcWrite(RPWM, 0);
-    ledcWrite(LPWM, 0);
+    ledcWrite(PIN_RPWM, 0);
+    ledcWrite(PIN_LPWM, 0);
     isMotorRunning = false;
   }
 }
@@ -48,10 +51,8 @@ void motorListener() {
 * @param speed speed of motor to spin (0-1024)/duty cycle
 */
 void startMotorFwd(uint16_t speed) {
-  Serial.println("Motor Forward");
-  ledcWrite(RPWM, speed);
-  ledcWrite(LPWM, 0);
+  ledcWrite(PIN_RPWM, speed);
+  ledcWrite(PIN_LPWM, 0);
   isMotorRunning = true;
   motorStart_ms = millis();
 }
-

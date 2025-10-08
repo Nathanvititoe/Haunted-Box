@@ -9,11 +9,11 @@ static bool isWarmingUp = false;
 void pirSetup(int pirWarmup_sec) {
   pinMode(PIN_PIR, INPUT);
   delay(3000);  // wait for serial to init
-  Serial.println("Warming Up PIR...");
+  webLog("Warming Up PIR...");
   isWarmingUp = true;
   delay(pirWarmup_sec * 1000);
   isWarmingUp = false;
-  Serial.println("PIR Sensor is ready.");
+  webLog("PIR Sensor is ready.");
 }
 
 /*

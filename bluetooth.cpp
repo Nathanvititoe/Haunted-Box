@@ -1,102 +1,94 @@
-#include "BluetoothHandler.h"
+#include "bluetooth.h"
 #include "config.h"
-
-#include <FS.h>
+#include "FS.h"
 #include "SPIFFS.h"
-#include <math.h>
 
-// -----------------------------------------------------------------------------
-// Private module-level state
-// -----------------------------------------------------------------------------
+// Global A2DP source object
+BluetoothA2DPSource a2dp_source;
+bool bt_connected = false;
+String bt_status = isBluetoothConnected ? "Connected" : "Not Connected";
+
+// PCM file configuration
 static File audioFile;
 
-// -----------------------------------------------------------------------------
-// PCM Audio Stream Reader
-// This feeds raw 16-bit stereo PCM data to the A2DP source.
-// The ESP32-A2DP library requests data through this function.
-// -----------------------------------------------------------------------------
+// Audio generator callback
 int32_t generate_audio(Frame* frame, int32_t frame_count) {
-  // If no file or reached EOF, fill silence
   if (!audioFile || !audioFile.available()) {
-    memset(frame, 0, frame_count * sizeof(Frame));
-    return 0;
+    return 0;  // no more data
   }
 
-  // Each frame = 2 channels * 16-bit = 4 bytes
-  int bytesRead = audioFile.read((uint8_t*)frame, frame_count * 4);
-  if (bytesRead <= 0) {
-    memset(frame, 0, frame_count * sizeof(Frame));
-    return 0;
+  size_t bytesToRead = frame_count * 4;  // 16-bit stereo = 4 bytes per frame
+  uint8_t buffer[bytesToRead];
+  size_t bytesRead = audioFile.read(buffer, bytesToRead);
+
+  if (bytesRead == 0) return 0;
+
+  for (size_t i = 0; i < bytesRead / 4; i++) {
+    int16_t left = (int16_t)((buffer[i * 4 + 1] << 8) | buffer[i * 4]);
+    int16_t right = (int16_t)((buffer[i * 4 + 3] << 8) | buffer[i * 4 + 2]);
+    frame[i].channel1 = left;
+    frame[i].channel2 = right;
   }
 
-  return bytesRead / 4;  // Number of frames read
+  return bytesRead / 4;
 }
 
-// -----------------------------------------------------------------------------
-// Initialize Bluetooth
-// -----------------------------------------------------------------------------
+void bt_connection_callback(esp_a2d_connection_state_t state, void* ctx) {
+  switch (state) {
+    case ESP_A2D_CONNECTION_STATE_CONNECTED:
+      bt_connected = true;
+      Serial.println("[BT] Connected to speaker.");
+      break;
+
+    case ESP_A2D_CONNECTION_STATE_DISCONNECTED:
+      bt_connected = false;
+      Serial.println("[BT] Disconnected from speaker.");
+      break;
+
+    default:
+      break;
+  }
+}
+
 void initBluetooth() {
-  bt_status = "Initialized.";
-  bt_connected = false;
-  webLog("[BT] Initialized and idle.");
+  Serial.println("[BT] Initializing A2DP source...");
+
+  a2dp_source.set_on_connection_state_changed(bt_connection_callback);
+  a2dp_source.set_data_callback_in_frames(generate_audio);
+  (generate_audio);
+
+  a2dp_source.start("HauntedBoxSpeaker");
+
+  Serial.println("[BT] A2DP source ready. Waiting for speaker connection...");
 }
 
-// -----------------------------------------------------------------------------
-// Start Bluetooth A2DP connection
-// -----------------------------------------------------------------------------
-void startBluetooth() {
-  if (bt_connected) {
-    webLog("[BT] Already running.");
-    return;
-  }
-
-  // Start Bluetooth in A2DP source mode
-  a2dp_source.start("ESP32 Audio Source");
-  bt_connected = true;
-  bt_status = "Ready — pair with 'ESP32 Audio Source'";
-  webLog("[BT] Started and waiting for pairing.");
-}
-
-// -----------------------------------------------------------------------------
-// Stop Bluetooth A2DP connection
-// -----------------------------------------------------------------------------
 void stopBluetooth() {
-  if (!bt_connected) {
-    webLog("[BT] Not active.");
-    return;
-  }
-
+  Serial.println("[BT] Stopping Bluetooth...");
   a2dp_source.end();
   bt_connected = false;
-  bt_status = "Stopped.";
-  webLog("[BT] Bluetooth stopped.");
 }
 
-// -----------------------------------------------------------------------------
-// Play a stored PCM sound file from SPIFFS
-// Example usage: playSoundFx("/monster-growl1.pcm");
-// -----------------------------------------------------------------------------
-void playSoundFx(const char* path) {
+void playSoundFx() {
   if (!bt_connected) {
-    webLog("[BT] Not connected to any speaker — cannot play.");
+    Serial.println("[BT] No active BT connection — skipping playback.");
     return;
   }
 
-  // Close previous file if one is open
-  if (audioFile) {
-    audioFile.close();
-  }
-
-  // Open the PCM file
-  audioFile = SPIFFS.open(path, "r");
+  audioFile = SPIFFS.open(SOUND_PATH, "r");
   if (!audioFile) {
-    webLog("[BT] Failed to open sound file: " + String(path));
+    Serial.printf("[BT] Failed to open sound file: %s\n", SOUND_PATH);
     return;
   }
 
-  // Configure A2DP to stream from this file
-  a2dp_source.set_stream_reader(generate_audio);
+  Serial.println("[BT] Playing sound...");
+  while (audioFile.available() && bt_connected) {
+    delay(10);  // Allow A2DP buffer processing
+  }
 
-  bt_status = "Playing " + String(path);
-  webLog("[BT] Now playing: " + String(path));
+  audioFile.close();
+  Serial.println("[BT] Playback complete.");
+}
+
+bool isBluetoothConnected() {
+  return bt_connected;
 }
